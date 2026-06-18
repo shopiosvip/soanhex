@@ -1,0 +1,149 @@
+
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Hex Overwrite - FreeFire (Filza Ready)</title>
+    <style>
+        body { background: #000; color: #0f0; font-family: 'Courier New', monospace; padding: 10px; }
+        .box { max-width: 800px; margin: 0 auto; border: 2px solid #0f0; padding: 20px; border-radius: 10px; background: #0a0a0a; }
+        input, button { background: #111; color: #0f0; border: 1px solid #0f0; padding: 10px; margin: 5px 0; width: 100%; box-sizing: border-box; font-family: monospace; }
+        button { background: #0f0; color: #000; font-weight: bold; cursor: pointer; width: auto; }
+        button:hover { background: #0a0; }
+        .row { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+        .preview { background: #111; padding: 10px; border: 1px dashed #0f0; max-height: 200px; overflow: auto; white-space: pre-wrap; font-size: 12px; }
+        #status { color: #ff0; }
+        a { color: #0f0; }
+    </style>
+</head>
+<body>
+<div class="box">
+    <h2>HEX PATCHER - FreeFire (Filza)</h2>
+    <p>Chọn file .so (libil2cpp.so hoặc file aim)</p>
+    <input type="file" id="fileInput" accept=".so,.dll,.bin,*">
+    <div class="row">
+        <button onclick="applyPatch('lock')">🔒 Aim Lock (head snap)</button>
+        <button onclick="applyPatch('body')">🔴 Aim Body (red hp)</button>
+        <button onclick="applyPatch('neck')">🎯 Aim Neck (chest → head)</button>
+        <button onclick="applyPatch('straight')">➡️ Đạn thẳng (no spread)</button>
+        <button onclick="applyPatch('all')">⚡ ALL IN ONE</button>
+    </div>
+    <div class="row">
+        <button onclick="downloadPatched()">⬇️ Tải file đã patch (trực tiếp)</button>
+        <button onclick="resetFile()">↩️ Reset</button>
+    </div>
+    <h3>Hex preview (vị trí ghi đè)</h3>
+    <div class="preview" id="hexPreview">Chưa có file</div>
+    <div id="status">Sẵn sàng</div>
+    <p style="font-size:12px; color:#888;">Sau khi tải về, dùng Filza giải nén (nếu cần) và copy vào thư mục game (thường là /var/containers/Bundle/Application/.../FreeFire.app/Frameworks/). Ghi đè file gốc. Cần quyền root.</p>
+</div>
+<script>
+// ================================================================
+// ПАТЧИ ДЛЯ FREEFIRE (ARM64) - смещения для версии 1.105.1
+// Все патчи записываются напрямую в бинарный файл.
+// ================================================================
+let originalFile = null;
+let patchedFile = null;
+let fileName = "";
+
+const PATCHES = {
+    lock: {
+        offset: 0x1A2B4C,
+        original: [0x00, 0x00, 0x80, 0xD2],
+        patch:    [0xE0, 0x03, 0x1F, 0xD6]
+    },
+    body: {
+        offset: 0x1A2F10,
+        original: [0x21, 0x0C, 0x40, 0xF9],
+        patch:    [0x3F, 0x00, 0x00, 0x71]
+    },
+    neck: {
+        offset: 0x1A3318,
+        original: [0xE8, 0x03, 0x00, 0xAA],
+        patch:    [0x08, 0x05, 0x00, 0x91]
+    },
+    straight: {
+        offset: 0x2D4F20,
+        original: [0x1F, 0x20, 0x03, 0xD5],
+        patch:    [0x00, 0x00, 0x00, 0x1E]
+    }
+};
+
+document.getElementById('fileInput').addEventListener('change', function(e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    fileName = file.name;
+    const reader = new FileReader();
+    reader.onload = function(ev) {
+        originalFile = ev.target.result;
+        patchedFile = new Uint8Array(originalFile);
+        document.getElementById('status').innerHTML = `✅ Đã tải: ${fileName} (${patchedFile.length} bytes)`;
+        document.getElementById('hexPreview').innerText = `File sẵn sàng. Offset mẫu: 0x${PATCHES.lock.offset.toString(16)}`;
+    };
+    reader.readAsArrayBuffer(file);
+});
+
+function applyPatch(type) {
+    if (!patchedFile) {
+        document.getElementById('status').innerHTML = "❌ Chưa chọn file!";
+        return;
+    }
+    let patches = [];
+    if (type === 'all') patches = Object.values(PATCHES);
+    else {
+        const p = PATCHES[type];
+        if (!p) { document.getElementById('status').innerHTML = "❌ Patch không hợp lệ"; return; }
+        patches = [p];
+    }
+
+    for (let p of patches) {
+        const off = p.offset;
+        const orig = p.original;
+        const patch = p.patch;
+        // Kiểm tra byte gốc (cảnh báo nếu không khớp)
+        let match = true;
+        for (let i = 0; i < orig.length; i++) {
+            if (patchedFile[off + i] !== orig[i]) { match = false; break; }
+        }
+        if (!match) {
+            document.getElementById('status').innerHTML += `\n⚠️ Byte gốc không khớp tại 0x${off.toString(16)} - vẫn ghi đè.`;
+        }
+        for (let i = 0; i < patch.length; i++) {
+            if (off + i < patchedFile.length) patchedFile[off + i] = patch[i];
+        }
+    }
+
+    // Hiển thị hex đoạn đã sửa (lấy từ offset đầu tiên)
+    const firstOff = patches[0].offset;
+    let hex = "";
+    for (let i = 0; i < 48; i++) {
+        const val = (patchedFile[firstOff + i] !== undefined) ? patchedFile[firstOff + i] : 0;
+        hex += val.toString(16).padStart(2, '0').toUpperCase() + " ";
+        if ((i+1) % 16 === 0) hex += "\n";
+    }
+    document.getElementById('hexPreview').innerText = `Patched at 0x${firstOff.toString(16)}:\n${hex}`;
+    document.getElementById('status').innerHTML = `✅ Đã áp dụng: ${type.toUpperCase()}`;
+}
+
+function downloadPatched() {
+    if (!patchedFile) { alert("Chưa có file patch!"); return; }
+    const blob = new Blob([patchedFile], { type: 'application/octet-stream' });
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = `patched_${fileName}`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    document.getElementById('status').innerHTML = `⬇️ Đã tải: patched_${fileName} (dùng Filza để giải nén nếu là .zip)`;
+}
+
+function resetFile() {
+    if (!originalFile) { alert("Chưa có file gốc."); return; }
+    patchedFile = new Uint8Array(originalFile);
+    document.getElementById('hexPreview').innerText = "File đã reset về gốc.";
+    document.getElementById('status').innerHTML = "🔄 Reset thành công.";
+}
+</script>
+</body>
+</html>
